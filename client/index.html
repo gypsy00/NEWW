@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiveChat — Real-time Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --bg-primary: #09090b;
+      --bg-secondary: #111113;
+      --bg-elevated: #18181b;
+      --bg-hover: #1f1f23;
+      --border: #27272a;
+      --border-subtle: #1e1e21;
+      --text-primary: #fafafa;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --accent-subtle: rgba(59, 130, 246, 0.12);
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warning: #eab308;
+      --radius: 10px;
+      --radius-lg: 14px;
+      --transition: 0.15s ease;
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg-primary); color: var(--text-primary);
+      height: 100vh; display: flex; overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ─── Animations ─────────────────────────────────── */
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    @keyframes dotBounce {
+      0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); }
+    }
+
+    /* ─── Auth Panel ─────────────────────────────────── */
+    #auth-panel {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; height: 100vh;
+      background: var(--bg-primary);
+      background-image: radial-gradient(ellipse at 50% 0%, rgba(59, 130, 246, 0.08) 0%, transparent 60%);
+    }
+    .auth-card {
+      background: var(--bg-secondary); border: 1px solid var(--border);
+      border-radius: 20px; padding: 44px 40px; width: 400px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+      animation: slideUp 0.4s ease;
+    }
+    .auth-logo {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      margin-bottom: 24px;
+    }
+    .auth-logo svg { width: 32px; height: 32px; }
+    .auth-logo span { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+    .auth-card h1 { font-size: 20px; font-weight: 600; text-align: center; margin-bottom: 4px; letter-spacing: -0.01em; }
+    .auth-card p.subtitle { font-size: 14px; color: var(--text-muted); text-align: center; margin-bottom: 8px; }
+    .auth-card label { font-size: 13px; color: var(--text-secondary); font-weight: 500; }
+    .auth-card .field { display: flex; flex-direction: column; gap: 6px; }
+    .auth-card input {
+      padding: 11px 14px; width: 100%; border-radius: var(--radius); border: 1px solid var(--border);
+      background: var(--bg-primary); color: var(--text-primary); font-size: 14px;
+      font-family: inherit; outline: none; transition: border-color var(--transition), box-shadow var(--transition);
+    }
+    .auth-card input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-subtle); }
+    .auth-card input::placeholder { color: var(--text-muted); }
+    .auth-card button {
+      padding: 12px; border-radius: var(--radius); border: none; cursor: pointer;
+      font-size: 14px; font-weight: 600; font-family: inherit; width: 100%; margin-top: 4px;
+      transition: background var(--transition), transform 0.1s;
+    }
+    .auth-card button:active { transform: scale(0.98); }
+    .btn-primary { background: var(--accent); color: white; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .auth-footer { font-size: 13px; color: var(--text-muted); text-align: center; }
+    .auth-footer a { color: var(--accent); cursor: pointer; text-decoration: none; font-weight: 500; }
+    .auth-footer a:hover { text-decoration: underline; }
+    .auth-error { color: var(--danger); font-size: 13px; min-height: 20px; text-align: center; }
+    .auth-view { display: none; flex-direction: column; gap: 16px; }
+    .auth-view.active { display: flex; }
+
+    /* ─── Chat Layout ────────────────────────────────── */
+    #chat-panel { display: none; width: 100%; height: 100vh; animation: fadeIn 0.3s ease; }
+    .chat-layout { display: flex; height: 100%; }
+
+    /* ─── Sidebar ────────────────────────────────────── */
+    .sidebar {
+      width: 272px; background: var(--bg-secondary); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column;
+    }
+    .sidebar-header {
+      padding: 18px 16px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .sidebar-header .brand { display: flex; align-items: center; gap: 8px; }
+    .sidebar-header .brand svg { width: 20px; height: 20px; }
+    .sidebar-header .brand h2 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+    .sidebar-header .user-badge {
+      font-size: 12px; color: var(--text-muted); background: var(--bg-elevated);
+      padding: 4px 10px; border-radius: 20px; font-weight: 500;
+    }
+    .section-label {
+      font-size: 11px; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: 0.06em;
+      padding: 16px 16px 8px;
+    }
+    .room-list { flex: 1; overflow-y: auto; padding: 0 8px; }
+    .room-item {
+      padding: 9px 12px; border-radius: 8px; cursor: pointer;
+      margin-bottom: 2px; font-size: 14px; font-weight: 450;
+      transition: background var(--transition); color: var(--text-secondary);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .room-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+    .room-item.active { background: var(--accent-subtle); color: var(--accent); font-weight: 500; }
+    .room-item .room-name { display: flex; align-items: center; gap: 8px; }
+    .room-item .hash { color: var(--text-muted); font-weight: 600; font-size: 15px; }
+    .room-item.active .hash { color: var(--accent); }
+    .unread-badge {
+      background: var(--danger); color: white; font-size: 11px; font-weight: 700;
+      min-width: 20px; height: 20px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center; padding: 0 6px;
+    }
+    .unread-badge.hidden { display: none; }
+
+    /* Online Users */
+    .online-section { padding: 0 8px 8px; }
+    .online-user {
+      font-size: 13px; padding: 6px 12px; border-radius: 6px; color: var(--text-secondary);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .online-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--success);
+      box-shadow: 0 0 6px rgba(34, 197, 94, 0.4);
+    }
+
+    /* Create Room */
+    .create-room {
+      padding: 12px; border-top: 1px solid var(--border); display: flex; gap: 8px;
+    }
+    .create-room input {
+      flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg-primary); color: var(--text-primary); font-size: 13px;
+      font-family: inherit; outline: none; transition: border-color var(--transition);
+    }
+    .create-room input:focus { border-color: var(--accent); }
+    .create-room input::placeholder { color: var(--text-muted); }
+    .create-room button {
+      padding: 8px 14px; border-radius: 8px; border: none;
+      background: var(--accent); color: white; cursor: pointer; font-size: 14px;
+      font-weight: 600; font-family: inherit; transition: background var(--transition);
+    }
+    .create-room button:hover { background: var(--accent-hover); }
+
+    /* ─── Main Chat Area ─────────────────────────────── */
+    .chat-main { flex: 1; display: flex; flex-direction: column; background: var(--bg-primary); }
+    .chat-header {
+      padding: 16px 24px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--bg-primary);
+    }
+    .chat-header-left { display: flex; align-items: center; gap: 12px; }
+    .chat-header h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+    .member-count {
+      font-size: 12px; color: var(--text-muted); background: var(--bg-elevated);
+      padding: 3px 10px; border-radius: 20px;
+    }
+    .typing-indicator { font-size: 13px; color: var(--text-muted); }
+    .typing-dots { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: middle; }
+    .typing-dots span {
+      width: 5px; height: 5px; border-radius: 50%; background: var(--text-muted);
+      animation: dotBounce 1.4s infinite ease-in-out both;
+    }
+    .typing-dots span:nth-child(1) { animation-delay: -0.32s; }
+    .typing-dots span:nth-child(2) { animation-delay: -0.16s; }
+
+    /* ─── Connection Status ──────────────────────────── */
+    .connection-status {
+      padding: 6px 16px; font-size: 12px; font-weight: 500; text-align: center;
+      display: none;
+    }
+    .connection-status.disconnected {
+      display: block; background: rgba(239, 68, 68, 0.15); color: var(--danger);
+      border-bottom: 1px solid rgba(239, 68, 68, 0.2);
+    }
+    .connection-status.reconnecting {
+      display: block; background: rgba(234, 179, 8, 0.15); color: var(--warning);
+      border-bottom: 1px solid rgba(234, 179, 8, 0.2);
+      animation: pulse 2s infinite;
+    }
+
+    /* ─── Messages ───────────────────────────────────── */
+    .messages {
+      flex: 1; overflow-y: auto; padding: 20px 24px;
+      display: flex; flex-direction: column; gap: 6px;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .messages::-webkit-scrollbar { width: 6px; }
+    .messages::-webkit-scrollbar-track { background: transparent; }
+    .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .message {
+      max-width: 65%; padding: 10px 14px; border-radius: var(--radius-lg);
+      font-size: 14px; line-height: 1.5; animation: fadeIn 0.2s ease;
+    }
+    .message.own {
+      align-self: flex-end; background: var(--accent); color: white;
+      border-bottom-right-radius: 4px;
+    }
+    .message.other {
+      align-self: flex-start; background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle); border-bottom-left-radius: 4px;
+    }
+    .message .sender {
+      font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px;
+    }
+    .message.own .sender { color: rgba(255,255,255,0.7); }
+    .message .content { word-wrap: break-word; }
+    .message .meta {
+      font-size: 11px; color: rgba(255,255,255,0.45); margin-top: 4px;
+      display: flex; justify-content: flex-end; gap: 6px; align-items: center;
+    }
+    .message.other .meta { color: var(--text-muted); }
+    .read-receipt { font-size: 11px; transition: color var(--transition); }
+    .read-receipt.read { color: #60a5fa; }
+    .message.system {
+      align-self: center; background: transparent; color: var(--text-muted);
+      font-size: 12px; padding: 8px 0; max-width: 100%;
+    }
+    .message.system .system-line {
+      display: flex; align-items: center; gap: 8px; justify-content: center;
+    }
+    .message.system .system-line::before,
+    .message.system .system-line::after {
+      content: ''; flex: 1; max-width: 60px; height: 1px; background: var(--border);
+    }
+
+    /* ─── Chat Input ─────────────────────────────────── */
+    .chat-input {
+      padding: 16px 24px; border-top: 1px solid var(--border);
+      display: flex; gap: 10px; background: var(--bg-primary);
+    }
+    .chat-input input {
+      flex: 1; padding: 12px 16px; border-radius: var(--radius); border: 1px solid var(--border);
+      background: var(--bg-secondary); color: var(--text-primary); font-size: 14px;
+      font-family: inherit; outline: none;
+      transition: border-color var(--transition), box-shadow var(--transition);
+    }
+    .chat-input input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-subtle); }
+    .chat-input input::placeholder { color: var(--text-muted); }
+    .chat-input button {
+      padding: 12px 20px; border-radius: var(--radius); border: none;
+      background: var(--accent); color: white; cursor: pointer; font-weight: 600;
+      font-size: 14px; font-family: inherit;
+      display: flex; align-items: center; gap: 6px;
+      transition: background var(--transition), transform 0.1s;
+    }
+    .chat-input button:hover { background: var(--accent-hover); }
+    .chat-input button:active { transform: scale(0.96); }
+
+    /* ─── Empty State ────────────────────────────────── */
+    .no-room {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 12px; color: var(--text-muted);
+    }
+    .no-room svg { width: 48px; height: 48px; opacity: 0.3; }
+    .no-room .empty-title { font-size: 16px; font-weight: 500; color: var(--text-secondary); }
+    .no-room .empty-subtitle { font-size: 14px; }
+  </style>
+</head>
+<body>
+
+<!-- AUTH SCREEN -->
+<div id="auth-panel">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="32" height="32" rx="8" fill="#3b82f6"/>
+        <path d="M8 12C8 10.8954 8.89543 10 10 10H22C23.1046 10 24 10.8954 24 12V18C24 19.1046 23.1046 20 22 20H18L14 24V20H10C8.89543 20 8 19.1046 8 18V12Z" fill="white"/>
+        <circle cx="12.5" cy="15" r="1.5" fill="#3b82f6"/>
+        <circle cx="16" cy="15" r="1.5" fill="#3b82f6"/>
+        <circle cx="19.5" cy="15" r="1.5" fill="#3b82f6"/>
+      </svg>
+      <span>LiveChat</span>
+    </div>
+
+    <!-- LOGIN VIEW -->
+    <div id="login-view" class="auth-view active">
+      <h1>Welcome back</h1>
+      <p class="subtitle">Sign in to continue chatting</p>
+      <div class="field">
+        <label for="login-username">Username</label>
+        <input id="login-username" placeholder="Enter your username" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" placeholder="Enter your password" />
+      </div>
+      <div id="auth-error" class="auth-error"></div>
+      <button class="btn-primary" onclick="login()">Sign in</button>
+      <p class="auth-footer">Don't have an account? <a onclick="showView('register')">Create one</a></p>
+    </div>
+
+    <!-- REGISTER VIEW -->
+    <div id="register-view" class="auth-view">
+      <h1>Create account</h1>
+      <p class="subtitle">Join LiveChat and start chatting in real time</p>
+      <div class="field">
+        <label for="reg-username">Username</label>
+        <input id="reg-username" placeholder="Choose a username" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="reg-password">Password</label>
+        <input id="reg-password" type="password" placeholder="At least 6 characters" />
+      </div>
+      <div class="field">
+        <label for="reg-confirm">Confirm password</label>
+        <input id="reg-confirm" type="password" placeholder="Re-enter your password" />
+      </div>
+      <div id="reg-error" class="auth-error"></div>
+      <button class="btn-primary" onclick="register()">Create account</button>
+      <p class="auth-footer">Already have an account? <a onclick="showView('login')">Sign in</a></p>
+    </div>
+  </div>
+</div>
+
+<!-- CHAT SCREEN -->
+<div id="chat-panel">
+  <div class="chat-layout">
+    <!-- Sidebar -->
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="32" height="32" rx="8" fill="#3b82f6"/>
+            <path d="M8 12C8 10.8954 8.89543 10 10 10H22C23.1046 10 24 10.8954 24 12V18C24 19.1046 23.1046 20 22 20H18L14 24V20H10C8.89543 20 8 19.1046 8 18V12Z" fill="white"/>
+          </svg>
+          <h2>LiveChat</h2>
+        </div>
+        <span class="user-badge" id="current-user"></span>
+      </div>
+      <div class="section-label">Channels</div>
+      <div class="room-list" id="room-list"></div>
+      <div class="section-label">Online</div>
+      <div class="online-section" id="online-users"></div>
+      <div class="create-room">
+        <input id="new-room-name" placeholder="New channel..." />
+        <button onclick="createRoom()">+</button>
+      </div>
+    </div>
+
+    <!-- Chat -->
+    <div class="chat-main">
+      <div id="connection-status" class="connection-status"></div>
+      <div id="chat-active" style="display:none; flex-direction:column; height:100%;">
+        <div class="chat-header">
+          <div class="chat-header-left">
+            <h2 id="room-name"></h2>
+            <span class="member-count" id="member-count"></span>
+          </div>
+          <span class="typing-indicator" id="typing-indicator"></span>
+        </div>
+        <div class="messages" id="messages"></div>
+        <div class="chat-input">
+          <input id="msg-input" placeholder="Type a message..." autocomplete="off" />
+          <button onclick="sendMessage()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            Send
+          </button>
+        </div>
+      </div>
+      <div class="no-room" id="no-room">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span class="empty-title">No channel selected</span>
+        <span class="empty-subtitle">Choose a channel from the sidebar or create a new one</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const API = '';
+  let token = null;
+  let socket = null;
+  let currentUser = null;
+  let currentRoomId = null;
+  let typingTimeout = null;
+
+  // ─── AUTH ─────────────────────────────────────────────
+  function showView(view) {
+    document.getElementById('login-view').classList.toggle('active', view === 'login');
+    document.getElementById('register-view').classList.toggle('active', view === 'register');
+    document.getElementById('auth-error').textContent = '';
+    document.getElementById('reg-error').textContent = '';
+  }
+
+  async function login() {
+    const username = document.getElementById('login-username').value.trim();
+    const password = document.getElementById('login-password').value;
+    if (!username || !password) {
+      document.getElementById('auth-error').textContent = 'Please fill in all fields';
+      return;
+    }
+    try {
+      const res = await fetch(`${API}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      onAuth(data);
+    } catch (err) {
+      document.getElementById('auth-error').textContent = err.message;
+    }
+  }
+
+  async function register() {
+    const username = document.getElementById('reg-username').value.trim();
+    const password = document.getElementById('reg-password').value;
+    const confirm = document.getElementById('reg-confirm').value;
+    const errorEl = document.getElementById('reg-error');
+
+    if (!username || !password || !confirm) {
+      errorEl.textContent = 'Please fill in all fields';
+      return;
+    }
+    if (password.length < 6) {
+      errorEl.textContent = 'Password must be at least 6 characters';
+      return;
+    }
+    if (password !== confirm) {
+      errorEl.textContent = 'Passwords do not match';
+      return;
+    }
+    try {
+      const res = await fetch(`${API}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      onAuth(data);
+    } catch (err) {
+      errorEl.textContent = err.message;
+    }
+  }
+
+  function onAuth(data) {
+    token = data.token;
+    currentUser = data.user;
+    document.getElementById('auth-panel').style.display = 'none';
+    document.getElementById('chat-panel').style.display = 'block';
+    document.getElementById('current-user').textContent = currentUser.username;
+    connectSocket();
+    loadRooms();
+  }
+
+  // ─── SOCKET CONNECTION ────────────────────────────────
+  function connectSocket() {
+    socket = io({ auth: { token } });
+
+    const statusEl = document.getElementById('connection-status');
+
+    socket.on('connect', () => {
+      statusEl.className = 'connection-status';
+      statusEl.textContent = '';
+    });
+
+    socket.on('disconnect', () => {
+      statusEl.className = 'connection-status disconnected';
+      statusEl.textContent = 'Disconnected from server. Trying to reconnect...';
+    });
+
+    socket.io.on('reconnect_attempt', () => {
+      statusEl.className = 'connection-status reconnecting';
+      statusEl.textContent = 'Reconnecting...';
+    });
+
+    socket.on('connect_error', (err) => {
+      console.error('Socket error:', err.message);
+    });
+
+    // ── Chat events ──
+    socket.on('message:new', (msg) => {
+      if (msg.room === currentRoomId) {
+        appendMessage(msg);
+        if (msg.sender._id !== currentUser._id) {
+          socket.emit('message:read', { messageIds: [msg._id], roomId: currentRoomId });
+          socket.emit('room:markRead', { roomId: currentRoomId });
+        }
+      } else if (msg.sender._id !== currentUser._id) {
+        const badge = document.getElementById(`badge-${msg.room}`);
+        if (badge) {
+          const current = parseInt(badge.textContent) || 0;
+          badge.textContent = current + 1;
+          badge.classList.remove('hidden');
+        }
+      }
+    });
+
+    socket.on('message:read', ({ messageIds, username }) => {
+      messageIds.forEach((id) => {
+        const el = document.querySelector(`[data-msg-id="${id}"] .read-receipt`);
+        if (el) {
+          el.textContent = `Read by ${username}`;
+          el.classList.add('read');
+        }
+      });
+    });
+
+    // ── Presence events ──
+    socket.on('presence:online', ({ userId, username }) => addOnlineUser(userId, username));
+    socket.on('presence:offline', ({ userId }) => removeOnlineUser(userId));
+
+    // ── Typing events ──
+    socket.on('user:typing', ({ username, roomId, isTyping }) => {
+      if (roomId === currentRoomId) {
+        const el = document.getElementById('typing-indicator');
+        el.innerHTML = isTyping
+          ? `<span class="typing-dots"><span></span><span></span><span></span></span>${username} is typing`
+          : '';
+      }
+    });
+
+    // ── Room events ──
+    socket.on('room:userJoined', ({ roomId, user }) => {
+      addOnlineUser(user._id, user.username);
+      if (roomId === currentRoomId) updateMemberCount();
+    });
+    socket.on('room:userLeft', ({ roomId }) => {
+      if (roomId === currentRoomId) updateMemberCount();
+    });
+  }
+
+  // ─── ROOMS ────────────────────────────────────────────
+  async function loadRooms() {
+    const res = await fetch(`${API}/api/rooms`, { headers: { Authorization: `Bearer ${token}` } });
+    const rooms = await res.json();
+    const list = document.getElementById('room-list');
+    list.innerHTML = '';
+    rooms.forEach((room) => {
+      const div = document.createElement('div');
+      div.className = 'room-item';
+      div.innerHTML = `
+        <span class="room-name"><span class="hash">#</span> ${room.name}</span>
+        <span class="unread-badge hidden" id="badge-${room._id}"></span>
+      `;
+      div.onclick = () => joinRoom(room._id, room.name);
+      div.dataset.roomId = room._id;
+      list.appendChild(div);
+    });
+    if (socket) refreshUnreadCounts();
+  }
+
+  async function createRoom() {
+    const input = document.getElementById('new-room-name');
+    const name = input.value.trim();
+    if (!name) return;
+    await fetch(`${API}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name }),
+    });
+    input.value = '';
+    loadRooms();
+  }
+
+  function joinRoom(roomId, name) {
+    if (currentRoomId) socket.emit('room:leave', { roomId: currentRoomId });
+
+    currentRoomId = roomId;
+    document.getElementById('room-name').textContent = `# ${name}`;
+    document.getElementById('messages').innerHTML = '';
+    document.getElementById('chat-active').style.display = 'flex';
+    document.getElementById('no-room').style.display = 'none';
+    document.getElementById('typing-indicator').innerHTML = '';
+
+    document.querySelectorAll('.room-item').forEach((el) => {
+      el.classList.toggle('active', el.dataset.roomId === roomId);
+    });
+
+    const badge = document.getElementById(`badge-${roomId}`);
+    if (badge) { badge.textContent = ''; badge.classList.add('hidden'); }
+
+    socket.emit('room:join', { roomId }, (res) => {
+      if (res.ok) {
+        socket.emit('room:markRead', { roomId });
+        socket.emit('message:history', { roomId, limit: 50 }, (histRes) => {
+          if (histRes.ok) histRes.messages.forEach(appendMessage);
+        });
+        updateMemberCount();
+      }
+    });
+  }
+
+  function updateMemberCount() {
+    if (!currentRoomId) return;
+    socket.emit('room:members', { roomId: currentRoomId }, (res) => {
+      if (res.ok) {
+        document.getElementById('member-count').textContent = `${res.members.length} member${res.members.length !== 1 ? 's' : ''}`;
+      }
+    });
+  }
+
+  // ─── UNREAD COUNTS ───────────────────────────────────
+  function refreshUnreadCounts() {
+    socket.emit('room:unreadCounts', (res) => {
+      if (!res.ok) return;
+      res.counts.forEach(({ roomId, unread }) => {
+        const badge = document.getElementById(`badge-${roomId}`);
+        if (badge) {
+          if (unread > 0) {
+            badge.textContent = unread > 99 ? '99+' : unread;
+            badge.classList.remove('hidden');
+          } else {
+            badge.textContent = '';
+            badge.classList.add('hidden');
+          }
+        }
+      });
+    });
+  }
+
+  // ─── MESSAGES ─────────────────────────────────────────
+  function sendMessage() {
+    const input = document.getElementById('msg-input');
+    const content = input.value.trim();
+    if (!content || !currentRoomId) return;
+
+    socket.emit('message:send', { roomId: currentRoomId, content }, (res) => {
+      if (!res.ok) console.error('Send failed:', res.error);
+    });
+    input.value = '';
+    socket.emit('user:typing', { roomId: currentRoomId, isTyping: false });
+  }
+
+  function appendMessage(msg) {
+    const container = document.getElementById('messages');
+    const div = document.createElement('div');
+    div.dataset.msgId = msg._id;
+
+    if (msg.type === 'system') {
+      div.className = 'message system';
+      div.innerHTML = `<span class="system-line">${msg.content}</span>`;
+    } else {
+      const isOwn = msg.sender._id === currentUser._id;
+      div.className = `message ${isOwn ? 'own' : 'other'}`;
+
+      const readCount = (msg.readBy || []).length;
+      const readText = isOwn ? (readCount > 1 ? `Read by ${readCount - 1}` : 'Sent') : '';
+
+      div.innerHTML = `
+        ${!isOwn ? `<div class="sender">${msg.sender.username}</div>` : ''}
+        <div class="content">${escapeHtml(msg.content)}</div>
+        <div class="meta">
+          <span>${new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          ${isOwn ? `<span class="read-receipt ${readCount > 1 ? 'read' : ''}">${readText}</span>` : ''}
+        </div>
+      `;
+    }
+
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  // ─── TYPING INDICATOR ────────────────────────────────
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('msg-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { sendMessage(); return; }
+      if (!currentRoomId) return;
+      socket.emit('user:typing', { roomId: currentRoomId, isTyping: true });
+      clearTimeout(typingTimeout);
+      typingTimeout = setTimeout(() => {
+        socket.emit('user:typing', { roomId: currentRoomId, isTyping: false });
+      }, 2000);
+    });
+
+    document.getElementById('login-password').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') login();
+    });
+    document.getElementById('reg-confirm').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') register();
+    });
+    document.getElementById('new-room-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') createRoom();
+    });
+  });
+
+  // ─── ONLINE USERS ────────────────────────────────────
+  const onlineSet = new Map();
+
+  function addOnlineUser(userId, username) {
+    onlineSet.set(userId, username);
+    renderOnlineUsers();
+  }
+
+  function removeOnlineUser(userId) {
+    onlineSet.delete(userId);
+    renderOnlineUsers();
+  }
+
+  function renderOnlineUsers() {
+    const container = document.getElementById('online-users');
+    container.innerHTML = '';
+    onlineSet.forEach((username) => {
+      const div = document.createElement('div');
+      div.className = 'online-user';
+      div.innerHTML = `<span class="online-dot"></span>${username}`;
+      container.appendChild(div);
+    });
+  }
+</script>
+</body>
+</html>
